@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>小帳本</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="小帳本">
+<meta name="claude:search" content="手機版記帳 App。可記錄支出與收入、選分類與日期、查看每月結餘和各分類花費。外觀像銀行存摺，也可稱記帳本或 expense tracker。">
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--ink:#1c1c1e;--mute:#6c6c70;--line:#d8d8de;--main:#0f7a5a;--on:#fff;--out:#c9342f;--in:#0f7a5a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#f2f2f7;--mute:#98989f;--line:#38383a;--main:#4cd4a5;--on:#002116;--out:#ff6961;--in:#4cd4a5;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:440px;margin:auto;padding:16px}
+@media (min-width:800px){main{max-width:920px;display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}}
+main>div{min-width:0}
+header{background:var(--main);color:var(--on);border-radius:20px;padding:16px 20px}
+hr{border:0;border-top:1px solid currentColor;opacity:.3}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h2{font-size:1.1rem;margin:24px 0 8px}
+.big{font-size:2.4rem;font-weight:700;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:12px;background:var(--card);padding:11px;min-width:0;min-height:44px}
+button,.file{cursor:pointer}
+header button{background:none;color:inherit}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
+.wide{grid-column:1/-1}
+.seg[aria-pressed="true"],.save{background:var(--main);color:var(--on);font-weight:600}
+label{flex:1;min-width:0}
+ul{list-style:none;margin:0;padding:0 14px;background:var(--card);border-radius:16px}
+li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+li:last-child{border:0}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}
+li button{color:var(--mute);background:none}
+.file{background:var(--card);border-radius:12px;padding:11px;text-align:center}
+</style>
+</head>
+<body>
+<main>
+<div>
+<header>
+<div class="row"><button id="prev" aria-label="上個月">‹</button><b id="month"></b><button id="next" aria-label="下個月">›</button></div>
+<div>本月結餘</div><div class="big" id="bal"></div>
+<div class="row"><span id="inc"></span><span id="exp"></span></div>
+<hr>
+<div class="row"><b>目前總金額</b><b id="total"></b></div>
+<div class="row"><span id="cash"></span><span id="bank"></span></div>
+</header>
+
+<form id="f">
+<div class="wide row"><button type="button" class="seg" style="flex:1" data-t="out" aria-pressed="true">支出</button><button type="button" class="seg" style="flex:1" data-t="in" aria-pressed="false">收入</button><button type="button" class="seg" style="flex:1" data-t="move" aria-pressed="false">轉帳</button></div>
+<input class="wide" id="amt" type="number" min="1" step="1" inputmode="numeric" placeholder="金額（元）" aria-label="金額" required>
+<select id="cat" aria-label="分類"></select>
+<input id="date" type="date" aria-label="日期" required>
+<input id="newcat" placeholder="輸入新分類" aria-label="新分類名稱" maxlength="10">
+<button type="button" id="addcat">新增分類</button>
+<button type="button" class="wide" id="delcat" hidden></button>
+<select class="wide" id="src" aria-label="來源"><option>現金</option><option>銀行</option></select>
+<input class="wide" id="note" placeholder="備註（可不填）" aria-label="備註" maxlength="40">
+<button class="wide save">記一筆</button>
+</form>
+
+<h2>原始金額</h2>
+<div class="row"><label>現金 <input id="init0" type="number" inputmode="numeric" placeholder="0" style="width:100%"></label><label>銀行 <input id="init1" type="number" inputmode="numeric" placeholder="0" style="width:100%"></label></div>
+
+<h2>備份</h2>
+<div class="row"><button type="button" id="exp_b">匯出備份</button><label class="file">匯入備份<input id="imp_b" type="file" accept=".json" hidden></label></div>
+</div>
+<div>
+<h2 id="daytitle"></h2><ul id="stats"></ul>
+<h2>明細</h2><ul id="list"></ul>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const CATS={out:['餐飲','交通','購物','居住','娛樂','醫療','其他'],in:['薪水','獎金','投資','其他'],move:[]};
+const pad=n=>String(n).padStart(2,'0');
+const now=new Date(), today=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+let data=[], type='out', month=today.slice(0,7);
+try{data=JSON.parse(localStorage.getItem('book'))||[]}catch(e){}
+const save=()=>{try{localStorage.setItem('book',JSON.stringify(data))}catch(e){}};
+let init=[0,0], extra={out:[],in:[]};
+try{init=JSON.parse(localStorage.getItem('init'))||init;extra=JSON.parse(localStorage.getItem('cats'))||extra}catch(e){}
+const keep=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const money=n=>(n<0?'-':'')+'NT$'+Math.abs(n).toLocaleString();
+function el(tag,text){const e=document.createElement(tag);if(text!=null)e.textContent=text;return e}
+function setType(t){type=t;document.querySelectorAll('.seg').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));const add=el('option','＋ 新增分類');add.value='__new';$('cat').replaceChildren(...[...CATS[t],...(extra[t]||[])].map(c=>el('option',c)),add);$('newcat').value='';syncCat()}
+function syncCat(){const c=$('cat').value,isNew=c==='__new';$('newcat').hidden=$('addcat').hidden=!isNew;const d=$('delcat');d.hidden=!(extra[type]||[]).includes(c);const mv=type==='move';$('cat').hidden=mv;if(mv)$('newcat').hidden=$('addcat').hidden=true;$('date').classList.toggle('wide',mv);[...$('src').options].forEach(o=>{o.value=o.value;o.textContent=mv?(o.value==='現金'?'現金 → 銀行（存款）':'銀行 → 現金（提款）'):o.value});d.textContent=`刪除「${c}」分類`;d.dataset.sure=''}
+$('cat').onchange=()=>{syncCat();if($('cat').value==='__new')$('newcat').focus()};
+$('delcat').onclick=()=>{const d=$('delcat'),c=$('cat').value;if(!d.dataset.sure){d.dataset.sure='1';d.textContent=`再按一次，確定刪除「${c}」`;return}extra[type]=extra[type].filter(x=>x!==c);keep('cats',extra);setType(type)};
+function addCat(){const c=$('newcat').value.trim();if(!c)return;if(![...CATS[type],...extra[type]].includes(c)){extra[type].push(c);keep('cats',extra)}setType(type);$('cat').value=c;syncCat()}
+$('addcat').onclick=addCat;
+$('newcat').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addCat()}};
+[0,1].forEach(n=>{const f=$('init'+n);f.value=init[n]||'';f.oninput=()=>{init[n]=Math.round(+f.value)||0;keep('init',init);render()}});
+function render(){
+  const rows=data.filter(d=>d.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
+  const sum=t=>rows.filter(d=>d.type===t).reduce((s,d)=>s+d.amt,0);
+  const i=sum('in'),o=sum('out');
+  const left=['現金','銀行'].map((s,n)=>data.reduce((a,d)=>{const mine=(d.src||'現金')===s;if(d.type==='move')return a+(mine?-d.amt:d.amt);return mine?a+(d.type==='in'?d.amt:-d.amt):a},init[n]));
+  $('cash').textContent='現金 '+money(left[0]);$('bank').textContent='銀行 '+money(left[1]);$('total').textContent=money(left[0]+left[1]);
+  $('month').textContent=month.replace('-',' 年 ')+' 月';
+  $('bal').textContent=money(i-o);$('inc').textContent='收入 '+money(i);$('exp').textContent='支出 '+money(o);
+  const day=$('date').value,items=data.filter(d=>d.date===day);
+  $('daytitle').textContent=(day===today?'今天':day.slice(5).replace('-','/'))+'的消費（'+money(items.filter(d=>d.type==='out').reduce((s,d)=>s+d.amt,0))+'）';
+  $('stats').replaceChildren(...items.map(d=>{
+    const li=el('li'),info=el('div',d.cat),del=el('button','✕'),amount=el('b',({in:'+',out:'-',move:'⇄ '})[d.type]+money(d.amt));amount.style.color=`var(--${d.type})`;
+    info.append(el('small',(d.src||'現金')+' '+d.note));del.setAttribute('aria-label','刪除');
+    del.onclick=()=>{if(del.textContent==='✕'){del.textContent='確定刪除';return}data=data.filter(x=>x!==d);save();render()};
+    li.append(info,amount,del);return li}));
+  if(!items.length)$('stats').append(el('li','這一天還沒有紀錄。'));
+  $('list').replaceChildren(...rows.map(d=>{
+    const li=el('li'),info=el('div',d.cat),amount=el('b',({in:'+',out:'-',move:'⇄ '})[d.type]+money(d.amt));
+    info.append(el('small',d.date.slice(5).replace('-','/')+' '+(d.src||'現金')+' '+d.note));amount.style.color=`var(--${d.type})`;
+    li.append(info,amount);return li}));
+  if(!rows.length)$('list').append(el('li','在上方輸入金額，記下第一筆。'));
+}
+document.querySelectorAll('.seg').forEach(b=>b.onclick=()=>setType(b.dataset.t));
+function shift(n){const [y,m]=month.split('-').map(Number),d=new Date(y,m-1+n,1);month=`${d.getFullYear()}-${pad(d.getMonth()+1)}`;render()}
+$('prev').onclick=()=>shift(-1);$('next').onclick=()=>shift(1);
+$('f').onsubmit=e=>{e.preventDefault();const amt=Math.round(+$('amt').value);if(!(amt>0))return;
+  if(type!=='move'&&$('cat').value==='__new'){addCat();if($('cat').value==='__new'){$('newcat').focus();return}}
+  data.push({type,amt,src:$('src').value,cat:type==='move'?($('src').value==='現金'?'存款':'提款'):$('cat').value,date:$('date').value,note:$('note').value.trim()});save();
+  month=$('date').value.slice(0,7);$('amt').value=$('note').value='';render()};
+$('date').value=today;$('date').onchange=render;setType('out');render();
+$('exp_b').onclick=()=>{const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({book:data,init,cats:extra})],{type:'application/json'}));a.download=`小帳本備份-${today}.json`;a.click()};
+$('imp_b').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const j=JSON.parse(await f.text());if(!Array.isArray(j.book))throw 0;if(!confirm('匯入會取代目前的資料，確定嗎？'))return;keep('book',j.book);keep('init',j.init||[0,0]);keep('cats',j.cats||{out:[],in:[]});location.reload()}catch(x){alert('這個檔案不是小帳本備份。')}};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
